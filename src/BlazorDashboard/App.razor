@@ -1,0 +1,24 @@
+@using Blazored.Toast
+
+<Router AppAssembly="@typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found</PageTitle>
+        <LayoutView Layout="@typeof(MainLayout)">
+            <div class="not-found">
+                <h2>404 — Page not found</h2>
+                <a href="/">Return to dashboard</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>
+
+<BlazoredToasts Position="Blazored.Toast.Configuration.ToastPosition.BottomRight"
+                Timeout="5"
+                IconType="Blazored.Toast.Configuration.IconType.FontAwesome"
+                SuccessClass="toast-success"
+                ErrorClass="toast-error"
+                WarningClass="toast-warning" />

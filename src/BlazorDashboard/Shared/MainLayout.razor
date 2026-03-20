@@ -1,0 +1,88 @@
+@inherits LayoutComponentBase
+@inject IDashboardStateService State
+@inject NavigationManager Nav
+
+<div class="shell @(State.SidebarCollapsed ? "sidebar-collapsed" : "")">
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">
+                <span class="logo-icon">⬡</span>
+                <span class="logo-text">LogMonitor</span>
+            </div>
+            <button class="collapse-btn" @onclick="State.ToggleSidebar">
+                @(State.SidebarCollapsed ? "▶" : "◀")
+            </button>
+        </div>
+        <nav class="sidebar-nav">
+            <NavLink href="/" Match="NavLinkMatch.All" class="nav-item">
+                <span class="nav-icon">◈</span>
+                <span class="nav-label">Overview</span>
+            </NavLink>
+            <NavLink href="/logs" class="nav-item">
+                <span class="nav-icon">≡</span>
+                <span class="nav-label">Live Logs</span>
+            </NavLink>
+            <NavLink href="/anomalies" class="nav-item">
+                <span class="nav-icon">⚠</span>
+                <span class="nav-label">Anomalies</span>
+                @if (State.AnomalyCount > 0)
+                {
+                    <span class="badge badge-danger">@State.AnomalyCount</span>
+                }
+            </NavLink>
+            <NavLink href="/services" class="nav-item">
+                <span class="nav-icon">◎</span>
+                <span class="nav-label">Services</span>
+            </NavLink>
+            <NavLink href="/alerts" class="nav-item">
+                <span class="nav-icon">⚡</span>
+                <span class="nav-label">Alerts</span>
+            </NavLink>
+        </nav>
+        <div class="sidebar-footer">
+            <div class="status-dot @(State.IsConnected ? "online" : "offline")"></div>
+            <span class="status-label">@(State.IsConnected ? "Connected" : "Disconnected")</span>
+        </div>
+    </aside>
+
+    <div class="main-area">
+        <header class="topbar">
+            <div class="topbar-left">
+                <div class="breadcrumb">@State.PageTitle</div>
+            </div>
+            <div class="topbar-right">
+                <div class="time-filter">
+                    @foreach (var h in new[] { 1, 6, 24, 48 })
+                    {
+                        <button class="tf-btn @(State.TimeWindowHours == h ? "active" : "")"
+                                @onclick="() => State.SetTimeWindow(h)">
+                            @(h < 24 ? $"{h}h" : $"{h/24}d")
+                        </button>
+                    }
+                </div>
+                <button class="refresh-btn @(State.IsRefreshing ? "spinning" : "")" @onclick="State.RefreshAsync">
+                    ↻
+                </button>
+                <div class="live-badge @(State.LiveMode ? "active" : "")" @onclick="State.ToggleLiveMode">
+                    <span class="pulse"></span> LIVE
+                </div>
+            </div>
+        </header>
+
+        <main class="content-area">
+            @Body
+        </main>
+    </div>
+</div>
+
+@code {
+    protected override void OnInitialized()
+    {
+        State.OnChange += StateHasChanged;
+    }
+
+    public void Dispose()
+    {
+        State.OnChange -= StateHasChanged;
+    }
+}

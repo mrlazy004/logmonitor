@@ -1,0 +1,416 @@
+# ═══════════════════════════════════════════════════
+# LogMonitor — Kubernetes Manifests
+# Deploy: kubectl apply -f k8s/
+# ═══════════════════════════════════════════════════
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: logmonitor
+
+---
+# ── ConfigMap ────────────────────────────────────────
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logmonitor-config
+  namespace: logmonitor
+data:
+  MONGODB_DATABASE: LogMonitor
+  RABBITMQ_HOST: rabbitmq-service
+  RABBITMQ_USERNAME: guest
+  RABBITMQ_PASSWORD: guest
+
+---
+# ── MongoDB ──────────────────────────────────────────
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: logmonitor
+spec:
+  serviceName: mongodb-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      containers:
+        - name: mongodb
+          image: mongo:7.0
+          ports:
+            - containerPort: 27017
+          volumeMounts:
+            - name: mongo-data
+              mountPath: /data/db
+          readinessProbe:
+            exec:
+              command: ["mongosh", "--eval", "db.adminCommand('ping')"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: mongo-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: mongodb
+  ports:
+    - port: 27017
+      targetPort: 27017
+  clusterIP: None
+
+---
+# ── RabbitMQ ─────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+  namespace: logmonitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:3.13-management-alpine
+          ports:
+            - containerPort: 5672
+            - containerPort: 15672
+          env:
+            - name: RABBITMQ_DEFAULT_USER
+              value: guest
+            - name: RABBITMQ_DEFAULT_PASS
+              value: guest
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "ping"]
+            initialDelaySeconds: 30
+            periodSeconds: 15
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: 5672
+    - name: management
+      port: 15672
+      targetPort: 15672
+
+---
+# ── Log Ingestion Service ─────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-ingestion
+  namespace: logmonitor
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: log-ingestion
+  template:
+    metadata:
+      labels:
+        app: log-ingestion
+    spec:
+      containers:
+        - name: log-ingestion
+          image: logmonitor/log-ingestion:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 5001
+          env:
+            - name: ConnectionStrings__MongoDB
+              value: mongodb://mongodb-service:27017
+            - name: MongoDB__DatabaseName
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: MONGODB_DATABASE
+            - name: RabbitMQ__Host
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_HOST
+            - name: RabbitMQ__Username
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_USERNAME
+            - name: RabbitMQ__Password
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_PASSWORD
+            - name: ASPNETCORE_ENVIRONMENT
+              value: Production
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 5001
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: log-ingestion-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: log-ingestion
+  ports:
+    - port: 5001
+      targetPort: 5001
+  type: ClusterIP
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: log-ingestion-hpa
+  namespace: logmonitor
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: log-ingestion
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+
+---
+# ── Processing Service ───────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: processing
+  namespace: logmonitor
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: processing
+  template:
+    metadata:
+      labels:
+        app: processing
+    spec:
+      containers:
+        - name: processing
+          image: logmonitor/processing:latest
+          ports:
+            - containerPort: 5002
+          env:
+            - name: ConnectionStrings__MongoDB
+              value: mongodb://mongodb-service:27017
+            - name: MongoDB__DatabaseName
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: MONGODB_DATABASE
+            - name: RabbitMQ__Host
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_HOST
+            - name: RabbitMQ__Username
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_USERNAME
+            - name: RabbitMQ__Password
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_PASSWORD
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: processing-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: processing
+  ports:
+    - port: 5002
+      targetPort: 5002
+
+---
+# ── Notification Service ─────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification
+  namespace: logmonitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: notification
+  template:
+    metadata:
+      labels:
+        app: notification
+    spec:
+      containers:
+        - name: notification
+          image: logmonitor/notification:latest
+          ports:
+            - containerPort: 5003
+          env:
+            - name: RabbitMQ__Host
+              valueFrom:
+                configMapKeyRef:
+                  name: logmonitor-config
+                  key: RABBITMQ_HOST
+            - name: Notifications__EmailEnabled
+              value: "false"
+            - name: Notifications__WebhookEnabled
+              value: "false"
+          resources:
+            requests:
+              memory: "64Mi"
+              cpu: "50m"
+            limits:
+              memory: "256Mi"
+              cpu: "200m"
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notification-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: notification
+  ports:
+    - port: 5003
+      targetPort: 5003
+
+---
+# ── Blazor Dashboard ─────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dashboard
+  namespace: logmonitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: dashboard
+  template:
+    metadata:
+      labels:
+        app: dashboard
+    spec:
+      containers:
+        - name: dashboard
+          image: logmonitor/dashboard:latest
+          ports:
+            - containerPort: 80
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dashboard-service
+  namespace: logmonitor
+spec:
+  selector:
+    app: dashboard
+  ports:
+    - port: 80
+      targetPort: 80
+  type: LoadBalancer
+
+---
+# ── Ingress ──────────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: logmonitor-ingress
+  namespace: logmonitor
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/cors-allow-origin: "*"
+spec:
+  rules:
+    - host: logmonitor.yourdomain.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dashboard-service
+                port:
+                  number: 80
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: log-ingestion-service
+                port:
+                  number: 5001

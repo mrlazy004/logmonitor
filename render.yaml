@@ -1,0 +1,133 @@
+# render.yaml — Render.com Blueprint
+# Deploy all services with: https://render.com/deploy
+# Or connect your GitHub repo and Render will auto-detect this file.
+
+services:
+  # ── Log Ingestion Service ──────────────────────────
+  - type: web
+    name: logmonitor-ingestion
+    runtime: docker
+    dockerfilePath: src/LogIngestionService/Dockerfile
+    dockerContext: .
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ConnectionStrings__MongoDB
+        fromService:
+          name: logmonitor-mongo
+          type: pserv
+          property: connectionString
+      - key: MongoDB__DatabaseName
+        value: LogMonitor
+      - key: RabbitMQ__Host
+        fromService:
+          name: logmonitor-rabbitmq
+          type: pserv
+          property: host
+      - key: RabbitMQ__Username
+        value: guest
+      - key: RabbitMQ__Password
+        value: guest
+
+  # ── Processing Service ─────────────────────────────
+  - type: worker
+    name: logmonitor-processing
+    runtime: docker
+    dockerfilePath: src/ProcessingService/Dockerfile
+    dockerContext: .
+    plan: starter
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ConnectionStrings__MongoDB
+        fromService:
+          name: logmonitor-mongo
+          type: pserv
+          property: connectionString
+      - key: MongoDB__DatabaseName
+        value: LogMonitor
+      - key: RabbitMQ__Host
+        fromService:
+          name: logmonitor-rabbitmq
+          type: pserv
+          property: host
+      - key: RabbitMQ__Username
+        value: guest
+      - key: RabbitMQ__Password
+        value: guest
+
+  # ── Notification Service ───────────────────────────
+  - type: worker
+    name: logmonitor-notification
+    runtime: docker
+    dockerfilePath: src/NotificationService/Dockerfile
+    dockerContext: .
+    plan: starter
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: RabbitMQ__Host
+        fromService:
+          name: logmonitor-rabbitmq
+          type: pserv
+          property: host
+      - key: RabbitMQ__Username
+        value: guest
+      - key: RabbitMQ__Password
+        value: guest
+      - key: Notifications__EmailEnabled
+        value: "false"
+      - key: Notifications__WebhookEnabled
+        value: "false"
+      # Uncomment to enable email:
+      # - key: Email__SmtpHost
+      #   value: smtp.gmail.com
+      # - key: Email__Port
+      #   value: "587"
+      # - key: Email__Username
+      #   sync: false   # set in Render dashboard
+      # - key: Email__Password
+      #   sync: false
+      # - key: Email__To
+      #   value: ops@yourcompany.com
+      # Uncomment to enable Slack webhook:
+      # - key: Webhook__Url
+      #   sync: false
+
+  # ── Blazor Dashboard (Static Site) ────────────────
+  - type: web
+    name: logmonitor-dashboard
+    runtime: docker
+    dockerfilePath: src/BlazorDashboard/Dockerfile
+    dockerContext: .
+    plan: starter
+
+  # ── Infrastructure (Private Services) ─────────────
+  - type: pserv
+    name: logmonitor-mongo
+    runtime: docker
+    image:
+      url: docker.io/mongo:7.0
+    plan: starter
+    disk:
+      name: mongo-data
+      mountPath: /data/db
+      sizeGB: 10
+
+  - type: pserv
+    name: logmonitor-rabbitmq
+    runtime: docker
+    image:
+      url: docker.io/rabbitmq:3.13-management-alpine
+    plan: starter
+    envVars:
+      - key: RABBITMQ_DEFAULT_USER
+        value: guest
+      - key: RABBITMQ_DEFAULT_PASS
+        value: guest
+    disk:
+      name: rabbitmq-data
+      mountPath: /var/lib/rabbitmq
+      sizeGB: 1

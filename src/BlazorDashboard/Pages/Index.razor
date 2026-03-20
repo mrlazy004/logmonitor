@@ -1,0 +1,190 @@
+@page "/"
+@inject ILogApiService Api
+@inject IDashboardStateService State
+@implements IDisposable
+
+<PageTitle>LogMonitor — Overview</PageTitle>
+
+@if (_loading)
+{
+    <div class="loading-state">
+        <div class="spinner"></div>
+        <p>Connecting to log pipeline...</p>
+    </div>
+}
+else
+{
+    <!-- KPI Row -->
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-label">Total Logs</div>
+            <div class="kpi-value">@FormatNumber(stats.TotalLogs)</div>
+            <div class="kpi-sub">last @State.TimeWindowHours h</div>
+        </div>
+        <div class="kpi-card kpi-error">
+            <div class="kpi-label">Errors</div>
+            <div class="kpi-value">@FormatNumber(stats.ErrorCount)</div>
+            <div class="kpi-sub">@(stats.TotalLogs > 0 ? $"{(double)stats.ErrorCount / stats.TotalLogs * 100:F1}% error rate" : "—")</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+            <div class="kpi-label">Warnings</div>
+            <div class="kpi-value">@FormatNumber(stats.WarnCount)</div>
+            <div class="kpi-sub">@stats.LogsByService.Count services reporting</div>
+        </div>
+        <div class="kpi-card kpi-anomaly">
+            <div class="kpi-label">Anomalies</div>
+            <div class="kpi-value">@FormatNumber(stats.AnomalyCount)</div>
+            <div class="kpi-sub">AI-detected issues</div>
+        </div>
+    </div>
+
+    <div class="dash-grid">
+        <!-- Services Health -->
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-title">Service Health</span>
+            </div>
+            <div class="service-list">
+                @foreach (var svc in stats.LogsByService.OrderByDescending(x => x.Value))
+                {
+                    var errCount = stats.ErrorsByService.GetValueOrDefault(svc.Key, 0);
+                    var errRate = svc.Value > 0 ? (double)errCount / svc.Value : 0;
+                    var health = errRate > 0.2 ? "critical" : errRate > 0.05 ? "degraded" : "healthy";
+
+                    <div class="service-row">
+                        <div class="service-status @health"></div>
+                        <div class="service-name">@svc.Key</div>
+                        <div class="service-bar-wrap">
+                            <div class="service-bar" style="width: @(Math.Min(svc.Value * 100 / Math.Max(stats.TotalLogs, 1), 100))%"></div>
+                        </div>
+                        <div class="service-count">@svc.Value</div>
+                        @if (errCount > 0)
+                        {
+                            <div class="service-errors">@errCount err</div>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- Recent Errors -->
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-title">Recent Errors</span>
+                <a href="/logs?level=ERROR" class="panel-link">View all →</a>
+            </div>
+            <div class="error-list">
+                @foreach (var log in stats.RecentErrors.Take(8))
+                {
+                    <div class="error-item @(log.IsAnomaly ? "anomaly" : "")">
+                        <div class="error-header">
+                            <span class="error-badge @log.Level.ToLower()">@log.Level</span>
+                            <span class="error-service">@log.ServiceName</span>
+                            @if (log.IsAnomaly)
+                            {
+                                <span class="anomaly-tag">⚠ ANOMALY</span>
+                            }
+                            <span class="error-time">@TimeAgo(log.Timestamp)</span>
+                        </div>
+                        <div class="error-msg">@TruncateMessage(log.Message)</div>
+                        @if (log.HttpStatusCode >= 500)
+                        {
+                            <span class="http-code">HTTP @log.HttpStatusCode</span>
+                        }
+                    </div>
+                }
+                @if (!stats.RecentErrors.Any())
+                {
+                    <div class="empty-state">✓ No recent errors</div>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- Log Level Distribution -->
+    <div class="panel panel-wide">
+        <div class="panel-header">
+            <span class="panel-title">Log Volume by Level</span>
+        </div>
+        <div class="level-bars">
+            @foreach (var (label, count, cls) in new[] {
+                ("INFO", stats.InfoCount, "info"),
+                ("WARN", stats.WarnCount, "warn"),
+                ("ERROR", stats.ErrorCount, "error"),
+                ("ANOMALY", stats.AnomalyCount, "anomaly")
+            })
+            {
+                var pct = stats.TotalLogs > 0 ? (double)count / stats.TotalLogs * 100 : 0;
+                <div class="level-bar-row">
+                    <span class="level-label @cls">@label</span>
+                    <div class="level-bar-track">
+                        <div class="level-bar-fill @cls" style="width: @pct%"></div>
+                    </div>
+                    <span class="level-count">@FormatNumber(count)</span>
+                    <span class="level-pct">@pct.ToString("F1")%</span>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Simulate Logs Button -->
+    <div class="action-bar">
+        <button class="btn btn-primary" @onclick="SimulateLogs" disabled="@_simulating">
+            @(_simulating ? "Simulating..." : "⚡ Inject Test Logs")
+        </button>
+        <span class="action-hint">Injects synthetic log data for demo purposes</span>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private bool _simulating = false;
+    private LogStats stats = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        State.PageTitle = "Overview";
+        State.OnChange += OnStateChanged;
+        await State.StartPollingAsync(Api);
+        Refresh();
+        _loading = false;
+    }
+
+    private void OnStateChanged()
+    {
+        Refresh();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void Refresh()
+    {
+        if (State.CurrentStats != null) stats = State.CurrentStats;
+    }
+
+    private async Task SimulateLogs()
+    {
+        _simulating = true;
+        await Api.SimulateLogsAsync(30);
+        await State.RefreshAsync();
+        _simulating = false;
+    }
+
+    private string FormatNumber(long n) => n >= 1000 ? $"{n / 1000.0:F1}k" : n.ToString();
+
+    private string TimeAgo(DateTime dt)
+    {
+        var diff = DateTime.UtcNow - dt;
+        if (diff.TotalSeconds < 60) return $"{(int)diff.TotalSeconds}s ago";
+        if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}m ago";
+        return $"{(int)diff.TotalHours}h ago";
+    }
+
+    private string TruncateMessage(string msg) =>
+        msg.Length > 80 ? msg[..80] + "…" : msg;
+
+    public void Dispose()
+    {
+        State.OnChange -= OnStateChanged;
+        State.StopPolling();
+    }
+}

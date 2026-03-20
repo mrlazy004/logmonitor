@@ -1,0 +1,121 @@
+@page "/anomalies"
+@inject ILogApiService Api
+@inject IDashboardStateService State
+@implements IDisposable
+
+<PageTitle>LogMonitor — Anomalies</PageTitle>
+
+<div class="anomaly-header">
+    <div class="anomaly-summary">
+        <div class="anomaly-kpi">
+            <span class="anomaly-kpi-val">@_anomalies.Count</span>
+            <span class="anomaly-kpi-label">Detected Anomalies</span>
+        </div>
+        <div class="anomaly-kpi">
+            <span class="anomaly-kpi-val critical">@_anomalies.Count(x => x.AnomalyScore >= 0.9)</span>
+            <span class="anomaly-kpi-label">Critical (≥0.9)</span>
+        </div>
+        <div class="anomaly-kpi">
+            <span class="anomaly-kpi-val high">@_anomalies.Count(x => x.AnomalyScore >= 0.7 && x.AnomalyScore < 0.9)</span>
+            <span class="anomaly-kpi-label">High (0.7–0.9)</span>
+        </div>
+        <div class="anomaly-kpi">
+            <span class="anomaly-kpi-val medium">@_anomalies.Count(x => x.AnomalyScore >= 0.5 && x.AnomalyScore < 0.7)</span>
+            <span class="anomaly-kpi-label">Medium (0.5–0.7)</span>
+        </div>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="loading-state"><div class="spinner"></div><p>Loading anomalies...</p></div>
+}
+else if (!_anomalies.Any())
+{
+    <div class="empty-state large">
+        <div class="empty-icon">✓</div>
+        <h3>No anomalies detected</h3>
+        <p>Your services are operating normally in the last @State.TimeWindowHours hours.</p>
+    </div>
+}
+else
+{
+    <div class="anomaly-grid">
+        @foreach (var log in _anomalies.OrderByDescending(x => x.AnomalyScore))
+        {
+            <div class="anomaly-card @GetSeverityClass(log.AnomalyScore)">
+                <div class="anomaly-card-header">
+                    <div class="score-ring" style="--score: @((int)(log.AnomalyScore * 100))">
+                        <span class="score-val">@log.AnomalyScore.ToString("F2")</span>
+                    </div>
+                    <div class="anomaly-meta">
+                        <div class="anomaly-service">@log.ServiceName</div>
+                        <div class="anomaly-time">@log.Timestamp.ToString("MMM dd HH:mm:ss")</div>
+                        <span class="level-badge @log.Level.ToLower()">@log.Level</span>
+                    </div>
+                    <div class="severity-badge @GetSeverityClass(log.AnomalyScore)">
+                        @GetSeverityLabel(log.AnomalyScore)
+                    </div>
+                </div>
+                <div class="anomaly-message">@log.Message</div>
+                @if (!string.IsNullOrEmpty(log.AnomalyReason))
+                {
+                    <div class="anomaly-reason">
+                        <span class="reason-label">Reason:</span> @log.AnomalyReason
+                    </div>
+                }
+                @if (log.HttpStatusCode >= 500)
+                {
+                    <div class="anomaly-http">
+                        <span class="http-status http-5xx">HTTP @log.HttpStatusCode</span>
+                        @if (!string.IsNullOrEmpty(log.RequestPath))
+                        {
+                            <span class="mono">@log.RequestPath</span>
+                        }
+                    </div>
+                }
+                @if (!string.IsNullOrEmpty(log.CorrelationId))
+                {
+                    <div class="anomaly-correlation">
+                        <span class="correlation-label">Correlation:</span>
+                        <span class="mono small">@log.CorrelationId</span>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private List<LogEntry> _anomalies = new();
+    private bool _loading = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        State.PageTitle = "Anomalies";
+        State.OnChange += OnStateChanged;
+        await LoadAnomalies();
+    }
+
+    private void OnStateChanged() => InvokeAsync(async () =>
+    {
+        await LoadAnomalies();
+        StateHasChanged();
+    });
+
+    private async Task LoadAnomalies()
+    {
+        _loading = true;
+        StateHasChanged();
+        _anomalies = (await Api.GetLogsAsync(anomaliesOnly: true, pageSize: 200)).ToList();
+        _loading = false;
+    }
+
+    private string GetSeverityClass(double score) =>
+        score >= 0.9 ? "critical" : score >= 0.7 ? "high" : "medium";
+
+    private string GetSeverityLabel(double score) =>
+        score >= 0.9 ? "CRITICAL" : score >= 0.7 ? "HIGH" : "MEDIUM";
+
+    public void Dispose() => State.OnChange -= OnStateChanged;
+}

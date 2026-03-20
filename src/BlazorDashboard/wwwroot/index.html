@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LogMonitor Dashboard</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;600;700&display=swap');
+        *{box-sizing:border-box;margin:0;padding:0}
+        body{background:#0a0b0e;color:#e8ecf0;font-family:'Space Grotesk',sans-serif;min-height:100vh}
+        .shell{display:grid;grid-template-columns:220px 1fr;height:100vh}
+        .sidebar{background:#111318;border-right:1px solid #1e2330;display:flex;flex-direction:column;padding:20px 0}
+        .logo{display:flex;align-items:center;gap:10px;padding:0 16px 24px;border-bottom:1px solid #1e2330}
+        .logo-icon{font-size:24px;color:#3b82f6}.logo-text{font-size:16px;font-weight:700}
+        .nav{padding:12px 8px;display:flex;flex-direction:column;gap:4px}
+        .nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:6px;color:#7a8599;text-decoration:none;font-size:13px;font-weight:500;cursor:pointer;transition:all 0.15s}
+        .nav a:hover,.nav a.active{background:#1e2330;color:#e8ecf0}
+        .nav a.active{color:#3b82f6;background:rgba(59,130,246,0.1)}
+        .nav-icon{font-size:16px;width:20px;text-align:center}
+        .status{margin-top:auto;padding:12px 16px;border-top:1px solid #1e2330;display:flex;align-items:center;gap:8px;font-size:12px;color:#7a8599}
+        .dot{width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 8px #10b981;animation:pulse 2s infinite}
+        @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.5}}
+        .main{display:flex;flex-direction:column;overflow:hidden}
+        .topbar{background:#111318;border-bottom:1px solid #1e2330;padding:0 24px;height:52px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+        .topbar-title{font-size:15px;font-weight:600}
+        .topbar-right{display:flex;align-items:center;gap:10px}
+        .live{display:flex;align-items:center;gap:6px;padding:4px 12px;border-radius:20px;font-size:11px;font-weight:700;letter-spacing:1px;color:#10b981;border:1px solid #10b981}
+        .refresh-btn{background:#111318;border:1px solid #1e2330;color:#7a8599;width:32px;height:32px;border-radius:6px;cursor:pointer;font-size:16px;display:flex;align-items:center;justify-content:center}
+        .refresh-btn:hover{color:#e8ecf0}
+        .content{flex:1;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:16px}
+        .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+        .kpi{background:#111318;border:1px solid #1e2330;border-radius:12px;padding:16px 18px;position:relative;overflow:hidden}
+        .kpi::before{content:'';position:absolute;top:0;left:0;right:0;height:3px}
+        .kpi.total::before{background:#3b82f6}.kpi.error::before{background:#ef4444}
+        .kpi.warn::before{background:#f59e0b}.kpi.anomaly::before{background:#8b5cf6}
+        .kpi-label{font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;color:#7a8599;margin-bottom:6px}
+        .kpi-val{font-size:32px;font-weight:700;font-family:'JetBrains Mono',monospace;line-height:1}
+        .kpi.total .kpi-val{color:#3b82f6}.kpi.error .kpi-val{color:#ef4444}
+        .kpi.warn .kpi-val{color:#f59e0b}.kpi.anomaly .kpi-val{color:#8b5cf6}
+        .kpi-sub{font-size:11px;color:#4a5568;margin-top:4px}
+        .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+        .panel{background:#111318;border:1px solid #1e2330;border-radius:12px;overflow:hidden}
+        .panel-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #1e2330}
+        .panel-title{font-size:13px;font-weight:600}
+        .panel-body{padding:8px 0}
+        .svc-row{display:grid;grid-template-columns:10px 1fr 100px 50px;align-items:center;gap:10px;padding:8px 16px}
+        .svc-row:hover{background:#1e2330}
+        .svc-dot{width:8px;height:8px;border-radius:50%}
+        .svc-dot.ok{background:#10b981}.svc-dot.warn{background:#f59e0b}.svc-dot.err{background:#ef4444}
+        .svc-name{font-size:12px;font-family:'JetBrains Mono',monospace;color:#3b82f6}
+        .svc-bar-wrap{height:4px;background:#0a0b0e;border-radius:2px;overflow:hidden}
+        .svc-bar{height:100%;background:#3b82f6;border-radius:2px;transition:width 0.5s}
+        .svc-count{font-size:12px;color:#7a8599;font-family:'JetBrains Mono',monospace;text-align:right}
+        .err-item{padding:10px 16px;border-bottom:1px solid #1e2330;cursor:default}
+        .err-item:last-child{border-bottom:none}
+        .err-item:hover{background:#1e2330}
+        .err-header{display:flex;align-items:center;gap:8px;margin-bottom:4px}
+        .badge{font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px}
+        .badge.error{background:rgba(239,68,68,0.15);color:#ef4444}
+        .badge.warn{background:rgba(245,158,11,0.15);color:#f59e0b}
+        .badge.info{background:rgba(59,130,246,0.15);color:#3b82f6}
+        .err-svc{font-size:12px;color:#7a8599;font-family:'JetBrains Mono',monospace}
+        .err-time{font-size:11px;color:#4a5568;margin-left:auto}
+        .err-msg{font-size:12px;color:#7a8599;line-height:1.4}
+        .http-badge{font-size:10px;font-family:'JetBrains Mono',monospace;padding:1px 6px;border-radius:3px;margin-left:4px}
+        .http-5xx{background:rgba(239,68,68,0.1);color:#ef4444}
+        .http-4xx{background:rgba(245,158,11,0.1);color:#f59e0b}
+        .level-bars{padding:16px;display:flex;flex-direction:column;gap:12px}
+        .level-row{display:grid;grid-template-columns:70px 1fr 60px 50px;align-items:center;gap:12px}
+        .level-label{font-size:11px;font-weight:700;letter-spacing:1px}
+        .level-label.INFO{color:#3b82f6}.level-label.WARN{color:#f59e0b}.level-label.ERROR{color:#ef4444}.level-label.ANOMALY{color:#8b5cf6}
+        .level-track{height:6px;background:#0a0b0e;border-radius:3px;overflow:hidden}
+        .level-fill{height:100%;border-radius:3px;transition:width 0.6s}
+        .level-fill.INFO{background:#3b82f6}.level-fill.WARN{background:#f59e0b}.level-fill.ERROR{background:#ef4444}.level-fill.ANOMALY{background:#8b5cf6}
+        .level-count{font-family:'JetBrains Mono',monospace;font-size:12px;color:#7a8599;text-align:right}
+        .level-pct{font-size:11px;color:#4a5568;text-align:right}
+        .action-bar{display:flex;align-items:center;gap:12px}
+        .btn{padding:8px 16px;border-radius:6px;border:none;cursor:pointer;font-size:13px;font-weight:600;font-family:'Space Grotesk',sans-serif;background:#3b82f6;color:white;transition:all 0.15s}
+        .btn:hover{background:#2563eb}.btn:disabled{opacity:0.5;cursor:not-allowed}
+        .hint{font-size:12px;color:#4a5568}
+        .loading{display:flex;align-items:center;justify-content:center;height:200px;color:#4a5568;font-size:14px}
+        ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:#0a0b0e}::-webkit-scrollbar-thumb{background:#1e2330;border-radius:3px}
+        .page{display:none}.page.active{display:contents}
+        #logs-page{display:none}#logs-page.active{display:flex;flex-direction:column;gap:12px}
+        .logs-table-wrap{background:#111318;border:1px solid #1e2330;border-radius:12px;overflow:auto;flex:1}
+        table{width:100%;border-collapse:collapse;font-size:12px}
+        thead th{background:#0a0b0e;padding:10px 12px;text-align:left;font-size:11px;font-weight:600;letter-spacing:0.5px;text-transform:uppercase;color:#4a5568;border-bottom:1px solid #1e2330;white-space:nowrap}
+        tbody tr{border-bottom:1px solid #1e2330;transition:background 0.1s;cursor:pointer}
+        tbody tr:hover{background:#1e2330}
+        td{padding:8px 12px;vertical-align:middle}
+        .log-time{font-family:'JetBrains Mono',monospace;color:#4a5568;white-space:nowrap}
+        .log-svc{font-family:'JetBrains Mono',monospace;color:#3b82f6}
+        .log-msg{color:#7a8599}
+        .row-error{border-left:3px solid #ef4444}
+        .row-warn{border-left:3px solid #f59e0b}
+        .toolbar{background:#111318;border:1px solid #1e2330;border-radius:12px;padding:12px 16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+        select,input{background:#0a0b0e;border:1px solid #1e2330;color:#e8ecf0;border-radius:6px;padding:6px 10px;font-size:12px;font-family:'Space Grotesk',sans-serif}
+        input{width:200px}input::placeholder{color:#4a5568}
+        .sim-count{width:80px}
+    </style>
+</head>
+<body>
+<div class="shell">
+    <aside class="sidebar">
+        <div class="logo">
+            <span class="logo-icon">⬡</span>
+            <span class="logo-text">LogMonitor</span>
+        </div>
+        <nav class="nav">
+            <a class="active" onclick="showPage('overview')" id="nav-overview">
+                <span class="nav-icon">◈</span> Overview
+            </a>
+            <a onclick="showPage('logs')" id="nav-logs">
+                <span class="nav-icon">≡</span> Live Logs
+            </a>
+        </nav>
+        <div class="status">
+            <div class="dot" id="status-dot"></div>
+            <span id="status-label">Connected</span>
+        </div>
+    </aside>
+
+    <div class="main">
+        <header class="topbar">
+            <div class="topbar-title" id="page-title">Overview</div>
+            <div class="topbar-right">
+                <div class="live"><span class="dot"></span> LIVE</div>
+                <button class="refresh-btn" onclick="loadAll()" title="Refresh">↻</button>
+            </div>
+        </header>
+
+        <div class="content">
+            <!-- OVERVIEW PAGE -->
+            <div id="overview-page">
+                <div class="kpi-grid">
+                    <div class="kpi total"><div class="kpi-label">Total Logs</div><div class="kpi-val" id="kpi-total">—</div><div class="kpi-sub">last 24h</div></div>
+                    <div class="kpi error"><div class="kpi-label">Errors</div><div class="kpi-val" id="kpi-errors">—</div><div class="kpi-sub" id="kpi-error-rate">—</div></div>
+                    <div class="kpi warn"><div class="kpi-label">Warnings</div><div class="kpi-val" id="kpi-warns">—</div><div class="kpi-sub" id="kpi-services">—</div></div>
+                    <div class="kpi anomaly"><div class="kpi-label">Anomalies</div><div class="kpi-val" id="kpi-anomalies">—</div><div class="kpi-sub">AI-detected</div></div>
+                </div>
+
+                <div class="grid2">
+                    <div class="panel">
+                        <div class="panel-header"><span class="panel-title">Service Health</span></div>
+                        <div class="panel-body" id="services-list"><div class="loading">Loading...</div></div>
+                    </div>
+                    <div class="panel">
+                        <div class="panel-header"><span class="panel-title">Recent Errors</span></div>
+                        <div id="errors-list"><div class="loading">Loading...</div></div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-title">Log Volume by Level</span></div>
+                    <div class="level-bars" id="level-bars"><div class="loading">Loading...</div></div>
+                </div>
+
+                <div class="action-bar">
+                    <select id="sim-count" class="sim-count">
+                        <option value="20">20 logs</option>
+                        <option value="50" selected>50 logs</option>
+                        <option value="100">100 logs</option>
+                    </select>
+                    <button class="btn" onclick="simulateLogs()" id="sim-btn">⚡ Inject Test Logs</button>
+                    <span class="hint">Injects synthetic log data for demo</span>
+                </div>
+            </div>
+
+            <!-- LOGS PAGE -->
+            <div id="logs-page">
+                <div class="toolbar">
+                    <select id="filter-level" onchange="loadLogs()">
+                        <option value="">All Levels</option>
+                        <option value="INFO">INFO</option>
+                        <option value="WARN">WARN</option>
+                        <option value="ERROR">ERROR</option>
+                        <option value="FATAL">FATAL</option>
+                    </select>
+                    <select id="filter-service" onchange="loadLogs()">
+                        <option value="">All Services</option>
+                    </select>
+                    <input id="search" placeholder="Search messages..." oninput="filterLogs()">
+                    <button class="btn" onclick="loadLogs()">Refresh</button>
+                </div>
+                <div class="logs-table-wrap">
+                    <table>
+                        <thead><tr><th>Time</th><th>Level</th><th>Service</th><th>Message</th><th>HTTP</th></tr></thead>
+                        <tbody id="logs-tbody"><tr><td colspan="5" style="text-align:center;padding:40px;color:#4a5568">Loading logs...</td></tr></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const API = 'http://localhost:5001';
+let allLogs = [];
+
+async function fetchStats() {
+    try {
+        const r = await fetch(`${API}/api/logs/stats?hours=24`);
+        const d = await r.json();
+        document.getElementById('kpi-total').textContent = fmt(d.totalLogs);
+        document.getElementById('kpi-errors').textContent = fmt(d.errorCount);
+        document.getElementById('kpi-warns').textContent = fmt(d.warnCount);
+        document.getElementById('kpi-anomalies').textContent = fmt(d.anomalyCount);
+        document.getElementById('kpi-error-rate').textContent = d.totalLogs > 0 ? `${(d.errorCount/d.totalLogs*100).toFixed(1)}% error rate` : '—';
+        document.getElementById('kpi-services').textContent = `${Object.keys(d.logsByService).length} services reporting`;
+        renderServices(d);
+        renderErrors(d.recentErrors);
+        renderLevels(d);
+        setConnected(true);
+    } catch(e) { setConnected(false); }
+}
+
+function renderServices(d) {
+    const el = document.getElementById('services-list');
+    const svcs = Object.entries(d.logsByService).sort((a,b)=>b[1]-a[1]);
+    const max = svcs[0]?.[1] || 1;
+    el.innerHTML = svcs.map(([name, count]) => {
+        const errs = d.errorsByService[name] || 0;
+        const rate = count > 0 ? errs/count : 0;
+        const cls = rate > 0.2 ? 'err' : rate > 0.05 ? 'warn' : 'ok';
+        return `<div class="svc-row">
+            <div class="svc-dot ${cls}"></div>
+            <div class="svc-name">${name}</div>
+            <div class="svc-bar-wrap"><div class="svc-bar" style="width:${count/max*100}%"></div></div>
+            <div class="svc-count">${count}</div>
+        </div>`;
+    }).join('');
+}
+
+function renderErrors(errors) {
+    const el = document.getElementById('errors-list');
+    if (!errors || errors.length === 0) { el.innerHTML = '<div class="loading">✓ No recent errors</div>'; return; }
+    el.innerHTML = errors.slice(0,8).map(e => {
+        const httpCls = e.httpStatusCode >= 500 ? 'http-5xx' : e.httpStatusCode >= 400 ? 'http-4xx' : '';
+        const httpBadge = e.httpStatusCode ? `<span class="http-badge ${httpCls}">${e.httpStatusCode}</span>` : '';
+        return `<div class="err-item">
+            <div class="err-header">
+                <span class="badge ${e.level.toLowerCase()}">${e.level}</span>
+                <span class="err-svc">${e.serviceName}</span>
+                ${httpBadge}
+                <span class="err-time">${timeAgo(e.timestamp)}</span>
+            </div>
+            <div class="err-msg">${e.message.substring(0,80)}</div>
+        </div>`;
+    }).join('');
+}
+
+function renderLevels(d) {
+    const total = d.totalLogs || 1;
+    const levels = [
+        {name:'INFO', count:d.infoCount},
+        {name:'WARN', count:d.warnCount},
+        {name:'ERROR', count:d.errorCount},
+        {name:'ANOMALY', count:d.anomalyCount}
+    ];
+    document.getElementById('level-bars').innerHTML = levels.map(l => {
+        const pct = (l.count/total*100).toFixed(1);
+        return `<div class="level-row">
+            <span class="level-label ${l.name}">${l.name}</span>
+            <div class="level-track"><div class="level-fill ${l.name}" style="width:${pct}%"></div></div>
+            <span class="level-count">${fmt(l.count)}</span>
+            <span class="level-pct">${pct}%</span>
+        </div>`;
+    }).join('');
+}
+
+async function loadLogs() {
+    const level = document.getElementById('filter-level').value;
+    const service = document.getElementById('filter-service').value;
+    let url = `${API}/api/logs?pageSize=200`;
+    if (level) url += `&level=${level}`;
+    if (service) url += `&serviceName=${service}`;
+    try {
+        const r = await fetch(url);
+        allLogs = await r.json();
+        const services = [...new Set(allLogs.map(l => l.serviceName))].sort();
+        const sel = document.getElementById('filter-service');
+        const cur = sel.value;
+        sel.innerHTML = '<option value="">All Services</option>' + services.map(s => `<option value="${s}" ${s===cur?'selected':''}>${s}</option>`).join('');
+        filterLogs();
+    } catch(e) {}
+}
+
+function filterLogs() {
+    const search = document.getElementById('search').value.toLowerCase();
+    const logs = allLogs.filter(l => !search || l.message.toLowerCase().includes(search) || l.serviceName.toLowerCase().includes(search));
+    const tbody = document.getElementById('logs-tbody');
+    if (!logs.length) { tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:40px;color:#4a5568">No logs found</td></tr>'; return; }
+    tbody.innerHTML = logs.map(l => {
+        const rowCls = l.level==='ERROR'||l.level==='FATAL' ? 'row-error' : l.level==='WARN' ? 'row-warn' : '';
+        const httpBadge = l.httpStatusCode ? `<span class="http-badge ${l.httpStatusCode>=500?'http-5xx':l.httpStatusCode>=400?'http-4xx':''}">${l.httpStatusCode}</span>` : '';
+        const t = new Date(l.timestamp);
+        return `<tr class="${rowCls}">
+            <td class="log-time">${t.toTimeString().substring(0,8)}</td>
+            <td><span class="badge ${l.level.toLowerCase()}">${l.level}</span></td>
+            <td class="log-svc">${l.serviceName}</td>
+            <td class="log-msg">${l.message.substring(0,80)}</td>
+            <td>${httpBadge}</td>
+        </tr>`;
+    }).join('');
+}
+
+async function simulateLogs() {
+    const count = document.getElementById('sim-count').value;
+    const btn = document.getElementById('sim-btn');
+    btn.disabled = true; btn.textContent = 'Injecting...';
+    try {
+        await fetch(`${API}/api/logs/simulate?count=${count}`, {method:'POST'});
+        await loadAll();
+    } catch(e) {}
+    btn.disabled = false; btn.textContent = '⚡ Inject Test Logs';
+}
+
+function showPage(page) {
+    document.getElementById('overview-page').style.display = page==='overview' ? '' : 'none';
+    document.getElementById('logs-page').style.display = page==='logs' ? 'flex' : 'none';
+    document.getElementById('nav-overview').className = page==='overview' ? 'active' : '';
+    document.getElementById('nav-logs').className = page==='logs' ? 'active' : '';
+    document.getElementById('page-title').textContent = page==='overview' ? 'Overview' : 'Live Logs';
+    if (page==='logs') loadLogs();
+}
+
+function setConnected(ok) {
+    document.getElementById('status-dot').style.background = ok ? '#10b981' : '#ef4444';
+    document.getElementById('status-label').textContent = ok ? 'Connected' : 'Disconnected';
+}
+
+function fmt(n) { return n >= 1000 ? `${(n/1000).toFixed(1)}k` : String(n); }
+function timeAgo(ts) {
+    const s = Math.floor((Date.now() - new Date(ts)) / 1000);
+    if (s < 60) return `${s}s ago`;
+    if (s < 3600) return `${Math.floor(s/60)}m ago`;
+    return `${Math.floor(s/3600)}h ago`;
+}
+
+async function loadAll() { await fetchStats(); }
+
+// Init
+loadAll();
+setInterval(loadAll, 10000);
+</script>
+</body>
+</html>

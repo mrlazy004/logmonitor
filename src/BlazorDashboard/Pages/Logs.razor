@@ -1,0 +1,231 @@
+@page "/logs"
+@inject ILogApiService Api
+@inject IDashboardStateService State
+@implements IDisposable
+
+<PageTitle>LogMonitor — Live Logs</PageTitle>
+
+<div class="logs-toolbar">
+    <div class="filter-group">
+        <select class="filter-select" @bind="_filterLevel">
+            <option value="">All Levels</option>
+            <option value="INFO">INFO</option>
+            <option value="WARN">WARN</option>
+            <option value="ERROR">ERROR</option>
+            <option value="FATAL">FATAL</option>
+        </select>
+        <select class="filter-select" @bind="_filterService">
+            <option value="">All Services</option>
+            @foreach (var svc in _services)
+            {
+                <option value="@svc">@svc</option>
+            }
+        </select>
+        <label class="checkbox-label">
+            <input type="checkbox" @bind="_anomaliesOnly" /> Anomalies only
+        </label>
+    </div>
+    <div class="filter-actions">
+        <input class="search-input" placeholder="Search messages..." @bind="_searchText" @bind:event="oninput" />
+        <button class="btn btn-sm" @onclick="LoadLogs">Apply</button>
+        <button class="btn btn-sm btn-ghost" @onclick="ClearFilters">Clear</button>
+    </div>
+</div>
+
+<div class="log-table-wrap">
+    <table class="log-table">
+        <thead>
+            <tr>
+                <th>Time</th>
+                <th>Level</th>
+                <th>Service</th>
+                <th>Message</th>
+                <th>HTTP</th>
+                <th>Anomaly</th>
+            </tr>
+        </thead>
+        <tbody>
+            @if (_loading)
+            {
+                <tr><td colspan="6" class="table-loading"><div class="spinner-sm"></div> Loading…</td></tr>
+            }
+            else if (!_filteredLogs.Any())
+            {
+                <tr><td colspan="6" class="table-empty">No logs match the current filters.</td></tr>
+            }
+            else
+            {
+                @foreach (var log in _filteredLogs)
+                {
+                    <tr class="log-row @GetRowClass(log)" @onclick="() => SelectLog(log)">
+                        <td class="log-time">@log.Timestamp.ToString("HH:mm:ss.fff")</td>
+                        <td><span class="level-badge @log.Level.ToLower()">@log.Level</span></td>
+                        <td class="log-service">@log.ServiceName</td>
+                        <td class="log-msg">@TruncateMessage(log.Message, 90)</td>
+                        <td>
+                            @if (log.HttpStatusCode.HasValue)
+                            {
+                                <span class="http-status @GetHttpClass(log.HttpStatusCode.Value)">@log.HttpStatusCode</span>
+                            }
+                        </td>
+                        <td>
+                            @if (log.IsAnomaly)
+                            {
+                                <span class="anomaly-score" title="@log.AnomalyReason">
+                                    ⚠ @log.AnomalyScore.ToString("F2")
+                                </span>
+                            }
+                        </td>
+                    </tr>
+                }
+            }
+        </tbody>
+    </table>
+</div>
+
+<div class="pagination">
+    <button class="btn btn-sm" @onclick="PrevPage" disabled="@(_page <= 1)">← Prev</button>
+    <span class="page-info">Page @_page</span>
+    <button class="btn btn-sm" @onclick="NextPage" disabled="@(_filteredLogs.Count < _pageSize)">Next →</button>
+</div>
+
+<!-- Log Detail Drawer -->
+@if (_selectedLog != null)
+{
+    <div class="drawer-overlay" @onclick="() => _selectedLog = null"></div>
+    <div class="log-drawer">
+        <div class="drawer-header">
+            <span class="level-badge @_selectedLog.Level.ToLower()">@_selectedLog.Level</span>
+            <span class="drawer-service">@_selectedLog.ServiceName</span>
+            <button class="drawer-close" @onclick="() => _selectedLog = null">✕</button>
+        </div>
+        <div class="drawer-body">
+            <div class="detail-row">
+                <label>Timestamp</label>
+                <span>@_selectedLog.Timestamp.ToString("yyyy-MM-dd HH:mm:ss.fff") UTC</span>
+            </div>
+            <div class="detail-row">
+                <label>Correlation ID</label>
+                <span class="mono">@(_selectedLog.CorrelationId ?? "—")</span>
+            </div>
+            @if (_selectedLog.HttpStatusCode.HasValue)
+            {
+                <div class="detail-row">
+                    <label>HTTP Status</label>
+                    <span class="http-status @GetHttpClass(_selectedLog.HttpStatusCode.Value)">@_selectedLog.HttpStatusCode</span>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_selectedLog.RequestPath))
+            {
+                <div class="detail-row">
+                    <label>Request Path</label>
+                    <span class="mono">@_selectedLog.RequestPath</span>
+                </div>
+            }
+            <div class="detail-row">
+                <label>Message</label>
+                <span>@_selectedLog.Message</span>
+            </div>
+            @if (_selectedLog.IsAnomaly)
+            {
+                <div class="detail-row anomaly-row">
+                    <label>Anomaly Score</label>
+                    <span>@_selectedLog.AnomalyScore.ToString("F3") — @_selectedLog.AnomalyReason</span>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_selectedLog.StackTrace))
+            {
+                <div class="detail-row">
+                    <label>Stack Trace</label>
+                    <pre class="stack-trace">@_selectedLog.StackTrace</pre>
+                </div>
+            }
+            @if (_selectedLog.Metadata?.Any() == true)
+            {
+                <div class="detail-row">
+                    <label>Metadata</label>
+                    <div class="metadata-grid">
+                        @foreach (var kv in _selectedLog.Metadata)
+                        {
+                            <span class="meta-key">@kv.Key</span>
+                            <span class="meta-val">@kv.Value</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private List<LogEntry> _logs = new();
+    private List<LogEntry> _filteredLogs = new();
+    private List<string> _services = new();
+    private LogEntry? _selectedLog;
+
+    private string _filterLevel = "";
+    private string _filterService = "";
+    private string _searchText = "";
+    private bool _anomaliesOnly;
+    private int _page = 1;
+    private int _pageSize = 100;
+
+    protected override async Task OnInitializedAsync()
+    {
+        State.PageTitle = "Live Logs";
+        State.OnChange += OnStateChanged;
+        await LoadLogs();
+    }
+
+    private void OnStateChanged() => InvokeAsync(async () =>
+    {
+        _logs = State.RecentLogs;
+        ApplyFilters();
+        StateHasChanged();
+    });
+
+    private async Task LoadLogs()
+    {
+        _loading = true;
+        StateHasChanged();
+        _logs = (await Api.GetLogsAsync(
+            service: string.IsNullOrEmpty(_filterService) ? null : _filterService,
+            level: string.IsNullOrEmpty(_filterLevel) ? null : _filterLevel,
+            anomaliesOnly: _anomaliesOnly ? true : null,
+            page: _page,
+            pageSize: _pageSize)).ToList();
+
+        _services = _logs.Select(x => x.ServiceName).Distinct().OrderBy(x => x).ToList();
+        ApplyFilters();
+        _loading = false;
+    }
+
+    private void ApplyFilters()
+    {
+        _filteredLogs = _logs.Where(log =>
+            (string.IsNullOrEmpty(_searchText) ||
+             log.Message.Contains(_searchText, StringComparison.OrdinalIgnoreCase) ||
+             log.ServiceName.Contains(_searchText, StringComparison.OrdinalIgnoreCase))
+        ).ToList();
+    }
+
+    private async Task NextPage() { _page++; await LoadLogs(); }
+    private async Task PrevPage() { if (_page > 1) { _page--; await LoadLogs(); } }
+    private async Task ClearFilters() { _filterLevel = ""; _filterService = ""; _searchText = ""; _anomaliesOnly = false; _page = 1; await LoadLogs(); }
+    private void SelectLog(LogEntry log) => _selectedLog = _selectedLog?.Id == log.Id ? null : log;
+
+    private string GetRowClass(LogEntry log) =>
+        log.IsAnomaly ? "row-anomaly" :
+        log.Level == "FATAL" ? "row-fatal" :
+        log.Level == "ERROR" ? "row-error" :
+        log.Level == "WARN" ? "row-warn" : "";
+
+    private string GetHttpClass(int code) =>
+        code >= 500 ? "http-5xx" : code >= 400 ? "http-4xx" : "http-2xx";
+
+    private string TruncateMessage(string msg, int len) =>
+        msg.Length > len ? msg[..len] + "…" : msg;
+
+    public void Dispose() => State.OnChange -= OnStateChanged;
+}

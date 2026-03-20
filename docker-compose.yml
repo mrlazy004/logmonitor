@@ -1,0 +1,144 @@
+
+networks:
+  logmonitor-net:
+    driver: bridge
+
+volumes:
+  mongo-data:
+  rabbitmq-data:
+
+services:
+
+  # ── Infrastructure ──────────────────────────────────────────
+
+  mongo:
+    image: mongo:7.0
+    container_name: logmonitor-mongo
+    restart: unless-stopped
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - logmonitor-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: logmonitor-rabbitmq
+    restart: unless-stopped
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # Management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    networks:
+      - logmonitor-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # ── Microservices ───────────────────────────────────────────
+
+  log-ingestion:
+    build:
+      context: .
+      dockerfile: src/LogIngestionService/Dockerfile
+    container_name: logmonitor-ingestion
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    environment:
+      - ConnectionStrings__MongoDB=mongodb://mongo:27017
+      - MongoDB__DatabaseName=LogMonitor
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Username=guest
+      - RabbitMQ__Password=guest
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - logmonitor-net
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  processing:
+    build:
+      context: .
+      dockerfile: src/ProcessingService/Dockerfile
+    container_name: logmonitor-processing
+    restart: unless-stopped
+    ports:
+      - "5002:5002"
+    environment:
+      - ConnectionStrings__MongoDB=mongodb://mongo:27017
+      - MongoDB__DatabaseName=LogMonitor
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Username=guest
+      - RabbitMQ__Password=guest
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - logmonitor-net
+    depends_on:
+      mongo:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      log-ingestion:
+        condition: service_healthy
+
+  notification:
+    build:
+      context: .
+      dockerfile: src/NotificationService/Dockerfile
+    container_name: logmonitor-notification
+    restart: unless-stopped
+    ports:
+      - "5003:5003"
+    environment:
+      - RabbitMQ__Host=rabbitmq
+      - RabbitMQ__Username=guest
+      - RabbitMQ__Password=guest
+      - Notifications__EmailEnabled=false
+      - Notifications__WebhookEnabled=false
+      # Uncomment and fill to enable:
+      # - Email__SmtpHost=smtp.gmail.com
+      # - Email__Port=587
+      # - Email__Username=your@gmail.com
+      # - Email__Password=app-password
+      # - Email__To=ops@yourcompany.com
+      # - Webhook__Url=https://hooks.slack.com/services/XXX
+      - ASPNETCORE_ENVIRONMENT=Production
+    networks:
+      - logmonitor-net
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: src/BlazorDashboard/Dockerfile
+    container_name: logmonitor-dashboard
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    networks:
+      - logmonitor-net
+    depends_on:
+      - log-ingestion
